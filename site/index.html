@@ -10997,6 +10997,20 @@ window.PG2v2Bots={get:()=>({playerHp:php,playerDown:pdown,score:{team:wy,enemy:w
 (function(){
 'use strict';
 const KEY='pgRankV1';
+const ACCOUNT_PREFIX='pgRankV1:';
+const MIGRATED_KEY='pgRankV1_legacy_migrated';
+function storageKey(){
+  try{
+    const a=JSON.parse(localStorage.getItem('pg_auth_user_v1')||'null'),id=a&&a.playerId?String(a.playerId):'';
+    if(!id)return KEY;
+    const accountKey=ACCOUNT_PREFIX+id;
+    if(localStorage.getItem(accountKey)===null&&localStorage.getItem(MIGRATED_KEY)===null){
+      const legacy=localStorage.getItem(KEY);
+      if(legacy!==null){localStorage.setItem(accountKey,legacy);localStorage.setItem(MIGRATED_KEY,id)}
+    }
+    return accountKey;
+  }catch(_){return KEY}
+}
 const MASTER_WINS=5;      /* vitórias para ganhar cada estrela no Mestre */
 const MASTER_MAX=4;       /* máximo de estrelas no Mestre */
 const TIERS=[
@@ -11021,24 +11035,16 @@ const fmtN=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
 const GEM_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L21 9 L12 22 L3 9 Z" fill="#2fa0ff" stroke="#c9e9ff" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 9 H21 M8 9 L12 2 L16 9 L12 22 Z" fill="none" stroke="#c9e9ff" stroke-opacity=".75" stroke-width="1" stroke-linejoin="round"/></svg>';
 const COIN_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ffc933" stroke="#a86a00" stroke-width="1.6"/><circle cx="12" cy="12" r="6.4" fill="none" stroke="#fff3b0" stroke-opacity=".85" stroke-width="1.6"/></svg>';
 const chips=r=>'<span class="rkChip">'+GEM_SVG+fmtN(r.diamonds)+'</span><span class="rkChip">'+COIN_SVG+fmtN(r.gold)+'</span>';
-/* credita na carteira (online: servidor; sem login: saldo do aparelho) */
-function grant(r){
-  try{
-    if(window.PGWallet&&typeof window.PGWallet.earn==='function')window.PGWallet.earn(r.gold,r.diamonds);
-    else if(window.PGShop&&window.PGShop.getBal){const b=window.PGShop.getBal();window.PGShop.setBal(b.gold+r.gold,b.diamonds+r.diamonds)}
-  }catch(_){}
-}
-
 /* ---------- estado salvo ---------- */
 function load(){
-  try{const s=JSON.parse(localStorage.getItem(KEY));
+  try{const s=JSON.parse(localStorage.getItem(storageKey()));
     if(s&&typeof s.tier==='number'){
       const tier=Math.max(0,Math.min(MASTER,s.tier|0));
       return{tier,wins:Math.max(0,s.wins|0),stars:Math.max(1,Math.min(MASTER_MAX,s.stars|0||1))};
     }}catch(_){}
   return{tier:0,wins:0,stars:1};
 }
-function save(s){try{localStorage.setItem(KEY,JSON.stringify(s))}catch(_){}}
+function save(s){try{localStorage.setItem(storageKey(),JSON.stringify(s))}catch(_){}}
 const needOf=s=>TIERS[s.tier].need;
 const maxed=s=>s.tier===MASTER&&s.stars>=MASTER_MAX;
 /* soma uma vitória; devolve 'tier' (subiu de patente), 'star' (ganhou estrela) ou null */
@@ -11138,8 +11144,7 @@ function show(won){
   const wasMaxed=maxed(before);
   const ev=won?applyWin(after):null;
   if(!view)save(after);
-  const reward=(ev==='tier')?REWARDS[before.tier]:null;   /* subiu de patente: paga uma vez */
-  if(reward)grant(reward);
+  const reward=null; /* progresso local nunca concede moeda da carteira Neon. */
   window.pgRankRefresh&&window.pgRankRefresh();
   const el=document.createElement('div');el.id='pgRank';
   el.innerHTML=
@@ -11169,10 +11174,10 @@ function show(won){
     const n=needOf(s),nxt=s.tier===MASTER?'ESTRELA '+(s.stars+1):TIERS[s.tier+1].name;
     txtEl.innerHTML='VITÓRIAS <b>'+filledNow+'/'+n+'</b> · PRÓXIMA: <b>'+nxt+'</b>';
   }
-  function setRew(s,got){
-    if(got){rewEl.className='rkRew got';rewEl.innerHTML='<span>RECOMPENSA RECEBIDA!</span>'+chips(got);return}
+  function setRew(s,got,label='RECOMPENSA AO SUBIR'){
+    if(got){rewEl.className='rkRew got';rewEl.innerHTML='<span>'+label+'</span>'+chips(got);return}
     rewEl.className='rkRew';
-    rewEl.innerHTML=s.tier<MASTER?'<span>RECOMPENSA AO SUBIR</span>'+chips(REWARDS[s.tier]):'';
+    rewEl.innerHTML=s.tier<MASTER?'<span>'+label+'</span>'+chips(REWARDS[s.tier]):'';
   }
   function paint(s,filled,newStar){
     theme(s.tier);badgeEl.innerHTML=badge(s.tier);nameEl.textContent=TIERS[s.tier].name;
@@ -11197,7 +11202,8 @@ function show(won){
     if(ev==='tier'){
       later(()=>{
         el.classList.add('promo');badgeEl.className='rkBadge pop';
-        paint(after,0);say('SUBIU PARA '+TIERS[after.tier].name+'!',true);if(reward)setRew(after,reward);
+        paint(after,0);say('SUBIU PARA '+TIERS[after.tier].name+'!',true);
+        setRew(after,null,'PRÊMIO SOMENTE EM VITÓRIA ONLINE');
         try{navigator.vibrate&&navigator.vibrate([30,60,30,60,80])}catch(_){}
       },2100);
     }else if(ev==='star'){
@@ -11211,7 +11217,7 @@ function show(won){
   const btn=$('.rkBtn');if(view)btn.textContent='FECHAR';
   btn.addEventListener('click',()=>{timers.forEach(clearTimeout);el.remove();shown=false});
 }
-window.PGRank={show,state:load,reset(){try{localStorage.removeItem(KEY)}catch(_){}} ,applyWin,TIERS};
+window.PGRank={show,state:load,reset(){try{localStorage.removeItem(storageKey())}catch(_){}} ,applyWin,TIERS,syncOnline(serverRank){if(!serverRank||!Number.isInteger(serverRank.tier)||serverRank.tier<0||serverRank.tier>MASTER)return;const state={tier:serverRank.tier,wins:Math.max(0,Number(serverRank.wins)||0),stars:Math.max(1,Math.min(MASTER_MAX,Number(serverRank.stars)||1))};save(state);window.pgRankRefresh&&window.pgRankRefresh();return state;}};
 window.pgShowRank=show;window.pgViewRank=()=>show(null);
 /* ---------- botão de patente no lobby (ao lado de MODOS/JOGAR): toque para ver a patente e quanto falta ---------- */
 (function(){
@@ -11257,6 +11263,7 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
   let last = null, opened = false, timer = null, busy = false;
 
   const token = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; } };
+  const accountId = () => { try { const a=JSON.parse(localStorage.getItem('pg_auth_user_v1')||'null'); return a&&a.playerId?String(a.playerId):''; } catch (_) { return ''; } };
   const say = (msg) => { try { if (typeof toast === 'function') toast(msg); } catch (_) {} };
   const base = () => (window.PGAPI && window.PGAPI.base ? window.PGAPI.base() : Promise.resolve('https://pg-games-backend.onrender.com'));
   const num = (v, fallback) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : fallback; };
@@ -11273,8 +11280,8 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
     const set = (sel, v) => { const el = document.querySelector(sel); if (el) el.textContent = v; };
     set('#coinsTop', gold); set('#gemsTop', diamonds); set('#balN', gold); set('#balG', diamonds);
   }
-  async function call(path, options = {}) {
-    const t = token();
+  async function call(path, options = {}, authToken) {
+    const t = authToken || token();
     if (!t) throw new Error('Sem sessão');
     const response = await fetch((await base()) + path, {
       method: options.method || 'GET',
@@ -11307,7 +11314,6 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
       if (!opened) { data = await call('/api/wallet/open', { method: 'POST', body: localBalances() }); opened = true; }
       else { data = await call('/api/wallet'); }
       if (data && typeof data.gold === 'number') receive(data);
-      await flushPending();
     } catch (_) {
       /* servidor fora do ar ou sessão expirada: o jogo segue com o saldo do aparelho */
     } finally { busy = false; }
@@ -11328,49 +11334,8 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
     if (timer) clearInterval(timer);
     timer = setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 8000);
   }
-  /* ganhos do jogo (ex.: recompensa de patente). Aparece na hora; se o servidor não responder,
-     fica numa fila e é enviado na próxima sincronização, sem perder nem duplicar. */
-  const PEND_KEY = 'pg_wallet_pending_v1';
-  let flushing = false;
-  function readPending() {
-    try { const p = JSON.parse(localStorage.getItem(PEND_KEY) || 'null') || {}; return { gold: num(p.gold, 0), diamonds: num(p.diamonds, 0) }; }
-    catch (_) { return { gold: 0, diamonds: 0 }; }
-  }
-  function writePending(p) {
-    try { if (p.gold || p.diamonds) localStorage.setItem(PEND_KEY, JSON.stringify(p)); else localStorage.removeItem(PEND_KEY); } catch (_) {}
-  }
-  function currentBal() {
-    if (window.PGShop && typeof window.PGShop.getBal === 'function') { const b = window.PGShop.getBal(); return { gold: num(b.gold, 0), diamonds: num(b.diamonds, 0) }; }
-    return last || localBalances();
-  }
-  async function flushPending() {
-    if (flushing || !token()) return null;
-    const p = readPending();
-    if (!p.gold && !p.diamonds) return null;
-    flushing = true;
-    try {
-      const delta = {};
-      if (p.gold) delta.gold = p.gold;
-      if (p.diamonds) delta.diamonds = p.diamonds;
-      const data = await call('/api/wallet/change', { method: 'POST', body: delta });
-      const now = readPending();
-      writePending({ gold: Math.max(0, now.gold - p.gold), diamonds: Math.max(0, now.diamonds - p.diamonds) });
-      if (data && typeof data.gold === 'number') { last = { gold: data.gold, diamonds: data.diamonds }; paint(data.gold, data.diamonds); }
-      return data;
-    } catch (_) { return null; }
-    finally { flushing = false; }
-  }
-  async function earn(gold, diamonds) {
-    gold = num(gold, 0); diamonds = num(diamonds, 0);
-    if (!gold && !diamonds) return null;
-    const b = currentBal();
-    paint(b.gold + gold, b.diamonds + diamonds);              /* aparece no topo na hora */
-    if (!token()) return { local: true };                     /* sem login: fica no saldo do aparelho */
-    const p = readPending(); p.gold += gold; p.diamonds += diamonds; writePending(p);
-    if (last) last = { gold: last.gold + gold, diamonds: last.diamonds + diamonds };   /* evita o falso aviso "ADM enviou" */
-    return flushPending();
-  }
-  window.PGWallet = { sync, spend, earn, balances: () => last, reload: restart };
+  function reload() { opened=false;last=null;sync();if(timer)clearInterval(timer);timer=setInterval(()=>{if(document.visibilityState==='visible')sync();},8000); }
+  window.PGWallet = { sync, spend, balances: () => last, reload, refresh: async()=>{try{const data=await call('/api/wallet');if(data&&typeof data.gold==='number'){last={gold:num(data.gold,0),diamonds:num(data.diamonds,0)};paint(last.gold,last.diamonds);return data}}catch(_){}return null;} };
   window.addEventListener('pgaccountready', restart);
   window.addEventListener('pageshow', restart);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
@@ -12136,10 +12101,15 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
     forfeitRequested = false;
     if (sendTimer) clearInterval(sendTimer);
     sendTimer = 0;
-    const layer = noticeLayer();
-    if (!layer) return;
     lastResultId = String(packet.matchId);
     const won = packet.outcome === 'win';
+    const reward = packet.reward || {};
+    const stats = packet.stats || {};
+    const onlineRank = packet.rank && window.PGRank && window.PGRank.syncOnline ? window.PGRank.syncOnline(packet.rank) : null;
+    accountStatsCache = stats;
+    if (won && window.PGWallet && window.PGWallet.refresh) window.PGWallet.refresh();
+    const layer = noticeLayer();
+    if (!layer) return;
     const winnerName = packet.winner && packet.winner.username || 'Jogador';
     const loserName = packet.loser && packet.loser.username || 'Jogador';
     layer.querySelector('b').textContent = won ? 'VITÓRIA ONLINE' : 'DERROTA ONLINE';
@@ -12152,14 +12122,13 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
       resultText += ' Placar final: ' + ownRounds + ' × ' + rivalRounds + ' rounds.';
     }
     layer.querySelector('p').textContent = resultText;
-    const reward = packet.reward || {};
-    const stats = packet.stats || {};
-    accountStatsCache = stats;
     const ratingChange = Number.isFinite(packet.ratingChange) ? packet.ratingChange : 0;
     const ratingText = (ratingChange > 0 ? '+' : '') + ratingChange + ' ELO';
     const details = layer.querySelector('.pgOnlineResultDetails');
-    details.textContent = '+' + (Number(reward.gold) || 0) + ' OURO · +'
-      + (Number(reward.diamonds) || 0) + ' DIAMANTES · ' + ratingText + '\n'
+    const rankText = onlineRank ? '\nPATENTE: ' + window.PGRank.TIERS[onlineRank.tier].name
+      + (onlineRank.tier === 5 ? ' · ' + '★'.repeat(onlineRank.stars) : '') : '';
+    details.textContent = (won ? '+' : '') + (Number(reward.gold) || 0) + ' OURO · ' + (won ? '+' : '')
+      + (Number(reward.diamonds) || 0) + ' DIAMANTES · ' + ratingText + rankText + '\n'
       + 'TOTAL: ' + (Number(stats.matches) || 0) + ' PARTIDAS · ' + (Number(stats.wins) || 0) + ' V · '
       + (Number(stats.losses) || 0) + ' D · ' + (Number(stats.rating) || 1000) + ' ELO';
     renderOnlineData(leaderboardCache, accountStatsCache, recentMatchesCache);
