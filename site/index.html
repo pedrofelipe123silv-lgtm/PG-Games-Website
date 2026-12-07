@@ -8750,7 +8750,7 @@ const WALK=5,RUN=8,CROUCH=2.2,V0=5.6,GRAV=16,SQUASH_T=.22,T_IN=.2;
 const SPAWN_X=-21,SPAWN_Z=18;
 /* zonas de nascimento: retângulo vermelho (o jogador não sai por 6 s). A 2ª fica na ponta oposta, sem personagem. */
 const ZS=5.2,LOCK_T=12,ZONES=[{x:SPAWN_X,z:SPAWN_Z},{x:24.9,z:-17}];
-let locked=true,lockStart=0,lastSec=-1,zoneObjs=null,goTimer=0;
+let locked=true,lockStart=0,lastSec=-1,zoneObjs=null,goTimer=0,onlinePrepActive=false,onlineWaitForPrep=false,onlinePrepDeadline=0,onlineClockOffset=0;
 const zoneRect=i=>{const z=ZONES[i];return{x0:z.x-ZS/2,x1:z.x+ZS/2,z0:z.z-ZS/2,z1:z.z+ZS/2}};
 let px=SPAWN_X,pz=SPAWN_Z,heading=0,az=0,pitch=.42,dist=9.5,onlineMode=false;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -9137,7 +9137,7 @@ function setTimerUI(n){
  t.innerHTML='<small>LIBERA EM</small><b>'+n+'</b><small>s</small>';
 }
 function releaseZone(){
- locked=false;
+ locked=false;onlinePrepActive=false;onlineWaitForPrep=false;onlinePrepDeadline=0;
  if(zoneObjs)zoneObjs.forEach(o=>{o.fence.visible=false;o.fill.material.opacity=.14});
  drawTimer(-1);
  const t=ui&&ui.querySelector('.arenaTimer');
@@ -9197,15 +9197,15 @@ function recover(){
 function open(options){
  if(ui)return;
  matchMode=(options&&options.mode)||(window.PGModes&&PGModes.get())||'1v1';
- onlineMode=!!(options&&options.online);downed=false;
+ onlineMode=!!(options&&options.online);onlinePrepActive=!!(onlineMode&&Number.isFinite(options&&options.preparationEndsAt));onlineWaitForPrep=false;onlinePrepDeadline=onlinePrepActive?Number(options.preparationEndsAt):0;onlineClockOffset=onlinePrepActive&&Number.isFinite(options.serverNow)?Number(options.serverNow)-Date.now():0;downed=false;
  const lobby=document.getElementById('lobby');if(lobby)lobby.classList.remove('on');
  ui=document.createElement('div');ui.id='pg1v1Map';
  ui.innerHTML='<canvas class="arenaCanvas" aria-label="'+(matchMode==='2v2'?'Mapa natalino 2 VS 2':'Arena 1 VS 1 em 3D')+'"></canvas><button class="arenaBack" type="button">VOLTAR</button><div class="arenaTimer"><small>LIBERA EM</small><b>12</b><small>s</small></div><div class="arenaHint">Arraste a tela para girar a câmera</div>';
- if(onlineMode){const timer=ui.querySelector('.arenaTimer');if(timer)timer.remove()}
+ if(onlineMode&&!onlinePrepActive){const timer=ui.querySelector('.arenaTimer');if(timer)timer.remove()}
  const style=document.createElement('style');
  style.textContent='#pg1v1Map{position:fixed;inset:0;z-index:100001;background:#05070c;overflow:hidden;touch-action:none;color:#fff;font:700 12px/1 Arial,sans-serif;user-select:none;-webkit-user-select:none}#pg1v1Map .arenaCanvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none}#pg1v1Map .arenaBack{position:absolute;z-index:4;top:calc(12px + env(safe-area-inset-top));left:14px;padding:10px 14px;border:1px solid #fff8;border-radius:8px;background:#111b;color:#fff;font-weight:800;letter-spacing:.08em}#pg1v1Map .arenaTimer{position:absolute;z-index:3;left:50%;top:calc(12px + env(safe-area-inset-top));transform:translateX(-50%);display:flex;align-items:baseline;gap:5px;padding:6px 14px;border-radius:30px;background:#140808cc;border:1.5px solid #ff3b3b;color:#fff;pointer-events:none}#pg1v1Map .arenaTimer small{font-size:9px;letter-spacing:.1em;color:#ffb3b3}#pg1v1Map .arenaTimer b{font-size:20px;line-height:1}#pg1v1Map .arenaTimer.go{border-color:#3dff94;background:#06180ecc}#pg1v1Map .arenaTimer.go b{color:#7dffb4}#pg1v1Map .arenaHint{position:absolute;z-index:3;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:8px 12px;border-radius:30px;background:#0b131ccc;color:#fff;font-size:10px;white-space:nowrap;pointer-events:none}';
  ui.appendChild(style);document.body.appendChild(ui);
- locked=!onlineMode;lockStart=0;lastSec=-1;if(goTimer){clearTimeout(goTimer);goTimer=0}px=SPAWN_X;pz=SPAWN_Z;keys={};joy={x:0,y:0};phase=0;lean=0;locomotion=0;runBlend=0;pose=null;crouchCache=null;lastT=0;tick=0;pitch=.42;dist=9.5;
+ locked=!onlineMode||onlinePrepActive;onlineWaitForPrep=false;lockStart=0;lastSec=-1;if(goTimer){clearTimeout(goTimer);goTimer=0}px=SPAWN_X;pz=SPAWN_Z;keys={};joy={x:0,y:0};phase=0;lean=0;locomotion=0;runBlend=0;pose=null;crouchCache=null;lastT=0;tick=0;pitch=.42;dist=9.5;
  runOn=false;grounded=true;yJ=0;vy=0;squash=0;crouchWant=false;crouchC=0;holding=false;atk=0;atkT=0;
  const fx=-SPAWN_X,fz=-SPAWN_Z,fl=Math.hypot(fx,fz);heading=Math.atan2(fx,fz);az=Math.atan2(-fx/fl,-fz/fl);
  try{
@@ -9261,12 +9261,7 @@ function frame(now){
  if(document.hidden){raf=requestAnimationFrame(frame);return}
  const dt=Math.min(.05,lastT?(now-lastT)/1000:.016);lastT=now;
  if(!avatarReal&&window.PG&&window.PG.rig&&(++tick%20===0))placeAvatar();
- if(locked){
-  if(!lockStart)lockStart=now;
-  const rem=Math.max(0,LOCK_T-(now-lockStart)/1000),sec=Math.ceil(rem);
-  if(sec!==lastSec){lastSec=sec;if(sec>0){drawTimer(sec);setTimerUI(sec)}}
-  if(rem<=0)releaseZone();
- }
+ if(locked){if(onlineMode&&onlinePrepActive){const rem=Math.max(0,(onlinePrepDeadline-(Date.now()+onlineClockOffset))/1000),sec=Math.ceil(rem);if(sec!==lastSec){lastSec=sec;drawTimer(sec);setTimerUI(sec)}}else if(!(onlineMode&&onlineWaitForPrep)){if(!lockStart)lockStart=now;const rem=Math.max(0,LOCK_T-(now-lockStart)/1000),sec=Math.ceil(rem);if(sec!==lastSec){lastSec=sec;if(sec>0){drawTimer(sec);setTimerUI(sec)}}if(rem<=0)releaseZone();}}
  /* pulo / agachar */
  if(!grounded){vy-=GRAV*dt;yJ+=vy*dt;if(yJ<=0){yJ=0;vy=0;grounded=true;squash=1;if(hudEls.pgJump)hudEls.pgJump.classList.remove('air')}}
  else if(squash>0)squash=Math.max(0,squash-dt/SQUASH_T);
@@ -9313,7 +9308,7 @@ function frame(now){
  if(isFinite(camera.position.x+camera.position.y+camera.position.z)){try{renderer.render(scene,camera)}catch(err){try{PGPerf.log('error','render da arena: '+err)}catch(_){}}}
  raf=requestAnimationFrame(frame);
 }
-function close(){
+function prepareOnline(deadline,serverNow){if(!ui||!onlineMode)return false;onlinePrepActive=true;onlineWaitForPrep=false;onlinePrepDeadline=Number(deadline)||Date.now()+12000;onlineClockOffset=Number(serverNow)-Date.now()||0;locked=true;lockStart=0;lastSec=-1;if(goTimer){clearTimeout(goTimer);goTimer=0}const t=ui.querySelector('.arenaTimer');if(t){t.style.display='';t.classList.remove('go')}return true} function startOnlineRound(){if(!ui||!onlineMode)return false;onlinePrepActive=false;onlineWaitForPrep=false;onlinePrepDeadline=0;releaseZone();return true} function freezeOnlineRound(){if(!ui||!onlineMode)return false;onlinePrepActive=false;onlineWaitForPrep=true;onlinePrepDeadline=0;locked=true;if(goTimer){clearTimeout(goTimer);goTimer=0}const t=ui.querySelector('.arenaTimer');if(t)t.style.display='none';return true} function close(){
  cancelAnimationFrame(raf);raf=0;
  if(window.PGPerf){PGPerf.unregisterScene('arena');PGPerf.setScene('lobby')}
  if(resizeHandler)removeEventListener('resize',resizeHandler);if(keyHandler)removeEventListener('keydown',keyHandler);if(keyUpHandler)removeEventListener('keyup',keyUpHandler);
@@ -9322,11 +9317,11 @@ function close(){
  const _cv=renderer&&renderer.domElement;if(window.PGPerf&&_cv)PGPerf.unwatchContext(_cv);
  if(renderer){try{renderer.dispose()}catch(_){}try{renderer.forceContextLoss()}catch(_){}}   /* libera o contexto WebGL na hora */
  if(ui){ui.remove();ui=null}
- renderer=null;scene=null;camera=null;avatar=null;bob=null;shadow=null;avatarReal=false;keys={};joy={x:0,y:0};hudEls={};pose=null;crouchCache=null;zoneObjs=null;onlineMode=false;downed=false;if(goTimer){clearTimeout(goTimer);goTimer=0}try{freeOwned()}catch(_){}
+ renderer=null;scene=null;camera=null;avatar=null;bob=null;shadow=null;avatarReal=false;keys={};joy={x:0,y:0};hudEls={};pose=null;crouchCache=null;zoneObjs=null;onlineMode=false;onlinePrepActive=false;onlineWaitForPrep=false;onlinePrepDeadline=0;onlineClockOffset=0;downed=false;if(goTimer){clearTimeout(goTimer);goTimer=0}try{freeOwned()}catch(_){}
  runOn=false;holding=false;crouchWant=false;crouchC=0;grounded=true;yJ=0;vy=0;
  const lobby=document.getElementById('lobby');if(lobby)lobby.classList.add('on');
 }
-window.PG1v1Map={open,close,recover,isOpen:()=>!!ui,isOnline:()=>onlineMode,mode:()=>matchMode,setDowned:v=>{downed=!!v}};
+window.PG1v1Map={open,close,recover,prepareOnline,startOnlineRound,freezeOnlineRound,isOpen:()=>!!ui,isOnline:()=>onlineMode,isPreparing:()=>onlinePrepActive,mode:()=>matchMode,setDowned:v=>{downed=!!v}};
 window.PG1v1View={cam:()=>camera,scene:()=>scene};
 window.PG1v1Look={rot(dAz,dP){az+=dAz;pitch=clamp(pitch+dP,-.30,1.15)},get:()=>({az,pitch,heading}),pos:()=>({x:px,z:pz}),setPos(x,z,h,a){if(!Number.isFinite(x)||!Number.isFinite(z))return;px=clamp(x,-HX+.6,HX-.6);pz=clamp(z,-HZ+.6,HZ-.6);if(Number.isFinite(h))heading=h;if(Number.isFinite(a))az=a}};   /* gira a câmera por código (arrastar o botão de TIRO) */
 })();
@@ -9442,6 +9437,7 @@ function renderHud(){
 }
 function equip(n){
   n=n|0;if(n<1||n>N||!slots[n-1]||equipped===n)return;
+  if(window.PGOnlineMatch&&window.PGOnlineMatch.active){window.PGOnlineMatch.action('equip',slots[n-1].id);return}
   equipped=n;renderHud();emit('equip',n,slots[n-1]);try{navigator.vibrate&&navigator.vibrate(8)}catch(_){}
 }
 function unequip(){if(!equipped)return;const n=equipped;equipped=0;renderHud();emit('unequip',n,slots[n-1]);try{navigator.vibrate&&navigator.vibrate(8)}catch(_){}}
@@ -9457,7 +9453,8 @@ function hookSlots(){
 /* ---------- compra ---------- */
 function buy(id){
   const it=ITEMS.find(x=>x&&x.id===id);if(!it||!cur)return false;
-  if(it.ice){const I=window.PG1v1Ice;if(!I){say('Gelo indisponível');return false}const r=I.buy();if(r&&r.msg)say(r.msg);renderShop();return !!(r&&r.ok)}   /* gelo: contador próprio (máx. 6 por round), não ocupa slot de arma */
+  if(it.ice){if(window.PGOnlineMatch&&window.PGOnlineMatch.active){window.PGOnlineMatch.action('buy','ice');say('Solicitando GELO gratuito');return true}const I=window.PG1v1Ice;if(!I){say('Gelo indisponível');return false}const r=I.buy();if(r&&r.msg)say(r.msg);renderShop();return !!(r&&r.ok)}   /* gelo: contador próprio (máx. 6 por round), não ocupa slot de arma */
+  if(window.PGOnlineMatch&&window.PGOnlineMatch.active){window.PGOnlineMatch.action('buy',id);say('Solicitando item gratuito');return true}
   if(owned.indexOf(id)>=0)return false;
   const s=slots.findIndex(x=>!x)+1;
   if(s<1){say('Slots de arma cheios');return false;}
@@ -9498,9 +9495,9 @@ function renderShop(){if(!els)return;els.gr.innerHTML=ITEMS.map(cardHTML).join('
 function build(){
   const btn=document.createElement('button');btn.id='pgShopBtn';btn.type='button';btn.setAttribute('aria-label','Loja de armas');btn.innerHTML=GUN+'<span>LOJA</span>';
   const ov=document.createElement('div');ov.id='pgShop';ov.setAttribute('role','dialog');ov.setAttribute('aria-label','Loja');
-  ov.innerHTML='<div class="bx">'+FRAME+'<div class="tt">Loja</div><button type="button" class="x" aria-label="Fechar">'+X+'</button><div class="gr"></div></div>';
+  ov.innerHTML='<div class="bx">'+FRAME+'<div class="tt">Loja</div><div class="pgOnlineLoadoutSummary" style="position:absolute;left:5%;right:5%;top:8%;text-align:center;font-size:calc(var(--w)*.024);color:#a9efff;white-space:pre-line;pointer-events:none"></div><button type="button" class="x" aria-label="Fechar">'+X+'</button><div class="gr"></div></div>';
   cur.appendChild(btn);cur.appendChild(ov);
-  els={btn,ov,gr:ov.querySelector('.gr'),x:ov.querySelector('.x')};
+  els={btn,ov,gr:ov.querySelector('.gr'),x:ov.querySelector('.x'),summary:ov.querySelector('.pgOnlineLoadoutSummary')};
   /* tocar na loja/ícone não gira a câmera nem aciona nada por baixo */
   ['pointerdown','pointermove','pointerup','pointercancel'].forEach(t=>{btn.addEventListener(t,stop);ov.addEventListener(t,stop)});
   ov.addEventListener('wheel',e=>{e.stopPropagation();e.preventDefault()},{passive:false});
@@ -9514,7 +9511,7 @@ function build(){
   ov.addEventListener('contextmenu',e=>e.preventDefault());
   renderShop();
 }
-function open(){if(!els||released)return;els.ov.classList.add('on')}
+function open(){if(!els||(!released&&!(window.PG1v1Map&&window.PG1v1Map.isPreparing&&window.PG1v1Map.isPreparing())))return;els.ov.classList.add('on')}
 function close(){if(els)els.ov.classList.remove('on')}
 function sync(){
   if(!els)return;
@@ -9547,8 +9544,7 @@ new MutationObserver(check).observe(document.body,{childList:true});
 addEventListener('keydown',e=>{if(e.code==='Escape'&&els&&els.ov.classList.contains('on')){e.preventDefault();close()}});
 check();
 
-window.PG1v1Shop={ITEMS,open,close,isOpen:()=>!!(els&&els.ov.classList.contains('on')),buy,equip,unequip,
-  get:()=>({slots:slots.map(w=>w?Object.assign({},w):null),equipped,owned:owned.slice()})};
+function applyServerLoadout(l){if(!cur||!l||!Array.isArray(l.weapons))return false;slots=[null,null,null];owned=[];l.weapons.slice(0,N).forEach((id,i)=>{const it=ITEMS.find(x=>x&&x.id===id&&!x.ice);if(it){slots[i]={id:it.id,name:it.name,img:imgOf(it.id),ammo:null,reserve:null};owned.push(id)}});const ix=slots.findIndex(w=>w&&w.id===l.equipped);equipped=ix<0?0:ix+1;renderHud();renderShop();return true} function setOnlineLoadoutStatus(a,o){if(els&&els.summary)els.summary.textContent='VOCÊ: '+((a&&a.weapons||[]).join(', ')||'SEM ITENS')+' · GELO '+((a&&a.iceRemaining)||0)+'\nRIVAL: '+((o&&o.weapons||[]).join(', ')||'SEM ITENS')+' · GELO '+((o&&o.iceRemaining)||0)} window.PG1v1Shop={ITEMS,open,close,isOpen:()=>!!(els&&els.ov.classList.contains('on')),buy,equip,unequip,applyServerLoadout,setOnlineLoadoutStatus,get:()=>({slots:slots.map(w=>w?Object.assign({},w):null),equipped,owned:owned.slice()})};
 })();
 </script>
 <script>
@@ -11755,7 +11751,7 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
   let lastRender = 0;
   let lastSeq = 0;
 
-  const onlineState = { active: false, roomId: null, opponent: null };
+  const onlineState = { active: false, roomId: null, opponent: null, action(action,weaponId){return this.active&&send({type:'weapon_action',action,weaponId})}, useIce(plan){return this.active&&plan&&send({type:'ice_throw',x:plan.cx,z:plan.cz,rotation:plan.rot})} };
   window.PGOnlineMatch = onlineState;
 
   function text(message) { status.textContent = message || ''; }
@@ -12188,9 +12184,13 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
     }, 100);
   }
 
+  function applyOwnLoadout(l){if(window.PG1v1Shop&&window.PG1v1Shop.applyServerLoadout)window.PG1v1Shop.applyServerLoadout(l);if(window.PG1v1Ice&&window.PG1v1Ice.applyServerLoadout)window.PG1v1Ice.applyServerLoadout(l)} function refreshLoadouts(){const d=currentRoom&&currentRoom.loadouts||{},me=String(currentRoom&&currentRoom.self.playerId),op=String(currentRoom&&currentRoom.opponent.playerId);if(window.PG1v1Shop&&window.PG1v1Shop.setOnlineLoadoutStatus)window.PG1v1Shop.setOnlineLoadoutStatus(d[me],d[op])} function applyOnlineLoadoutPacket(p){if(!currentRoom||!p)return;currentRoom.loadouts=currentRoom.loadouts||{};const me=String(currentRoom.self.playerId),op=String(currentRoom.opponent.playerId);if(p.selfLoadout)currentRoom.loadouts[me]=p.selfLoadout;if(p.opponentLoadout)currentRoom.loadouts[op]=p.opponentLoadout;if(currentRoom.loadouts[me])applyOwnLoadout(currentRoom.loadouts[me]);refreshLoadouts()} function applyLoadout(p){if(!currentRoom||!p.loadout)return;currentRoom.loadouts=currentRoom.loadouts||{};currentRoom.loadouts[String(p.playerId)]=p.loadout;if(String(p.playerId)===String(currentRoom.self.playerId))applyOwnLoadout(p.loadout);refreshLoadouts()}
+
+  function syncRoundSpawns(p){const own=p.self&&p.self.spawn||p.spawn||{},rival=p.opponent&&p.opponent.spawn||p.opponentSpawn||{};if(window.PG1v1Look&&Number.isFinite(own.x)&&Number.isFinite(own.z))window.PG1v1Look.setPos(own.x,own.z,own.heading,own.az);if(Number.isFinite(rival.x)&&Number.isFinite(rival.z)){opponentTarget={x:rival.x,z:rival.z,heading:rival.heading||0};if(remoteGroup){remoteGroup.position.set(rival.x,0,rival.z);remoteGroup.rotation.y=rival.heading||0}}}
+
   function enterArena(message) {
     if (!message || !message.self || !message.opponent || !window.PG1v1Map) return;
-    currentRoom = message;
+    currentRoom = message; currentRoom.loadouts={};
     matchFinished = false;
     forfeitRequested = false;
     lastResultId = String(message.matchId || message.roomId || '');
@@ -12202,7 +12202,7 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
     btn.disabled = false;
     text('');
     window.PGOnlineMatch = onlineState;
-    window.PG1v1Map.open({ online: true });
+    window.PG1v1Map.open({ online: true, preparationEndsAt: message.preparationEndsAt, serverNow: message.serverNow });
     const spawn = message.self.spawn || { x: -21, z: 18, heading: 0 };
     if (window.PG1v1Look && typeof window.PG1v1Look.setPos === 'function') {
       window.PG1v1Look.setPos(spawn.x, spawn.z, spawn.heading, spawn.az);
@@ -12213,7 +12213,7 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
     shotSequence = 0;
     ensureAvatar();
     if (!renderFrame) renderFrame = requestAnimationFrame(renderRemote);
-    startStateLoop();
+    applyOnlineLoadoutPacket(message); startStateLoop();
   }
 
   async function startQueue() {
@@ -12262,7 +12262,15 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
           if (packet.seq && packet.seq <= lastSeq) return;
           lastSeq = packet.seq || lastSeq;
           opponentTarget = { x: packet.x, z: packet.z, heading: packet.heading };
+        } else if (packet.type === 'round_preparation' && packet.matchId === onlineState.roomId) {
+          currentRoom.round=packet.round; if(window.PG1v1Ice&&window.PG1v1Ice.resetOnlineRound)window.PG1v1Ice.resetOnlineRound(); syncRoundSpawns(packet); applyOnlineLoadoutPacket(packet); if(window.PG1v1Map&&window.PG1v1Map.prepareOnline)window.PG1v1Map.prepareOnline(packet.preparationEndsAt,packet.serverNow); showRoundNotice('PREPARAÇÃO · ROUND '+packet.round+' — escolha seus itens');
+        } else if(packet.type==='loadout_update'&&packet.matchId===onlineState.roomId){applyLoadout(packet);
+        } else if(packet.type==='weapon_state'&&packet.matchId===onlineState.roomId){if(packet.loadout&&String(packet.playerId)===String(currentRoom.self.playerId))applyLoadout(packet);if(!packet.accepted)showRoundNotice('LOJA: escolha recusada pelo servidor');
+        } else if(packet.type==='ice_state'&&packet.matchId===onlineState.roomId){const d=currentRoom.loadouts||{},id=String(packet.playerId),old=d[id]||{weapons:[],equipped:null,iceBought:0,iceRemaining:0};applyLoadout({playerId:id,loadout:Object.assign({},old,{iceBought:packet.iceBought,iceRemaining:packet.iceRemaining})});
+        } else if(packet.type==='ice_wall'&&packet.matchId===onlineState.roomId){if(window.PG1v1Ice&&window.PG1v1Ice.spawnOnlineWall)window.PG1v1Ice.spawnOnlineWall(packet.wall);
+        } else if(packet.type==='state_correction'&&packet.matchId===onlineState.roomId){const q=packet.position||{};if(window.PG1v1Look&&Number.isFinite(q.x)&&Number.isFinite(q.z))window.PG1v1Look.setPos(q.x,q.z,q.heading);
         } else if (packet.type === 'round_start' && packet.matchId === onlineState.roomId) {
+          currentRoom.round=packet.round;syncRoundSpawns(packet);applyOnlineLoadoutPacket(packet);if(window.PG1v1Map&&window.PG1v1Map.startOnlineRound)window.PG1v1Map.startOnlineRound();
           const spawn = packet.spawn || {};
           if (window.PG1v1Look && Number.isFinite(spawn.x) && Number.isFinite(spawn.z)) {
             window.PG1v1Look.setPos(spawn.x, spawn.z, spawn.heading, spawn.az);
@@ -12276,6 +12284,7 @@ window.pgShowRank=show;window.pgViewRank=()=>show(null);
         } else if (packet.type === 'combat_state' && packet.matchId === onlineState.roomId) {
           updateCombatHud(packet);
         } else if (packet.type === 'round_end' && packet.matchId === onlineState.roomId) {
+          if(window.PG1v1Map&&window.PG1v1Map.freezeOnlineRound)window.PG1v1Map.freezeOnlineRound();
           const wonRound = String(packet.winnerId) === String(currentRoom && currentRoom.self.playerId);
           const left = Number(packet.score && packet.score[currentRoom && currentRoom.self.playerId]) || 0;
           const right = Number(packet.score && packet.score[currentRoom && currentRoom.opponent.playerId]) || 0;
@@ -13402,9 +13411,9 @@ function dropWall(w){
   const i=walls.indexOf(w);if(i>=0)walls.splice(i,1);
   iceVer++;
 }
-function spawnWall(sc,cx,cz,rot){
+function spawnWall(sc,cx,cz,rot,variant){
   const g=new THREE.Group();
-  const mesh=new THREE.Mesh(WALL_GEOS[Math.floor(Math.random()*WALL_GEOS.length)],MAT);mesh.userData.pgIce=true;mesh.frustumCulled=false;
+  const mesh=new THREE.Mesh(WALL_GEOS[Number.isInteger(variant)?Math.max(0,Math.min(WALL_GEOS.length-1,variant)):Math.floor(Math.random()*WALL_GEOS.length)],MAT);mesh.userData.pgIce=true;mesh.frustumCulled=false;
   const fr=new THREE.Mesh(FROST_GEO,FROST_MAT);fr.scale.set(WALL_W+1.5,1,WALL_D+1.9);fr.position.y=.02;fr.renderOrder=1;fr.userData.pgfx=true;
   g.add(mesh,fr);g.position.set(cx,0,cz);g.rotation.y=rot;g.scale.set(.6,.02,.6);sc.add(g);
   /* colisão: 3 quadradinhos na lista de obstáculos do mapa (jogador, NPCs, visão e tiro dos NPCs respeitam) */
@@ -13461,6 +13470,7 @@ function releasePlayer(){
   if(!sc||!P||!L||have<=0)return;
   const dx=-Math.sin(L.az),dz=-Math.cos(L.az),plan=planWall(P.x,P.z,dx,dz);
   if(!plan){say('Sem espaço para o gelo aqui');handGrow=1;return}
+  if(isOnline()){const M=window.PGOnlineMatch;if(!M||!M.useIce||!M.useIce(plan))say('Não foi possível enviar o gelo ao servidor');return}
   have--;
   if(!ctx||!ctx.H)handW.set(P.x+dx*.4,1,P.z+dz*.4);
   launch(sc,handW,plan);ui();
@@ -13659,13 +13669,13 @@ raf=requestAnimationFrame(tick);
 function buy(){
   switchCheck();
   if(!curUI)return {ok:false,msg:''};
-  if(isOnline())return {ok:false,msg:'Gelo indisponível no online'};
+  if(isOnline()){const M=window.PGOnlineMatch;if(M&&M.active)M.action('buy','ice');return {ok:!!(M&&M.active),msg:'Solicitando GELO gratuito ao servidor'}}
   if(bought>=MAX_BUY)return {ok:false,msg:'Máximo de '+MAX_BUY+' gelos por round'};
   bought++;have++;ui();try{navigator.vibrate&&navigator.vibrate(15)}catch(_){}
   return {ok:true,msg:'GELO comprado ('+bought+'/'+MAX_BUY+')'};
 }
-window.PG1v1Ice={
-  buy,
+function applyServerLoadout(l){switchCheck();if(!curUI||!isOnline()||!l)return false;bought=Math.max(0,Math.min(MAX_BUY,Number(l.iceBought)||0));have=Math.max(0,Math.min(bought,Number(l.iceRemaining)||0));ui();return true} function resetOnlineRound(){switchCheck();if(!curUI||!isOnline())return false;if(held)put(false);cleanWorld();bought=0;have=0;ui();return true} function spawnOnlineWall(w){switchCheck();if(!curUI||!isOnline()||!w)return false;const sc=scn();if(!sc)return false;spawnWall(sc,Number(w.x),Number(w.z),Number(w.rotation),Number(w.variant));return true} window.PG1v1Ice={
+  buy,applyServerLoadout,resetOnlineRound,spawnOnlineWall,
   get(){switchCheck();return {bought,max:MAX_BUY,have,held}},
   take,put:()=>put(true),throwNow:throwIce,
   state:()=>({bought,have,held,walls:walls.length,npc:JSON.parse(JSON.stringify(npc))})
